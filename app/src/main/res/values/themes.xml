@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Vase" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Transparent window for the share / quick-note sheet; Compose draws the scrim. -->
+    <style name="Theme.Vase.Capture" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

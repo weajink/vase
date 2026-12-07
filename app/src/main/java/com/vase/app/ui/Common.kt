@@ -1,0 +1,277 @@
+package com.vase.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.vase.app.data.Images
+import com.vase.app.data.Item
+import com.vase.app.data.Mode
+import com.vase.app.data.Store
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun VaseTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    val scheme = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+/** Current time, refreshed every second while on screen. */
+@Composable
+fun rememberNow(): Long {
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(1000)
+            value = System.currentTimeMillis()
+        }
+    }
+    return now
+}
+
+fun formatDuration(ms: Long): String {
+    val total = ms.coerceAtLeast(0L) / 1000L
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    else String.format(Locale.US, "%02d:%02d", m, s)
+}
+
+fun formatDate(ms: Long): String = SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(ms))
+
+fun Item.previewLabel(): String = description.ifBlank {
+    when {
+        imagePath != null -> "Screenshot"
+        url != null -> "Link"
+        else -> "Note"
+    }
+}
+
+fun normalizeLink(input: String): String =
+    if (input.startsWith("http://") || input.startsWith("https://")) input else "https://$input"
+
+/** Turns address-bar input into a URL: full URL, bare domain, or a search. */
+fun toBrowserUrl(input: String): String {
+    val t = input.trim()
+    return when {
+        t.startsWith("http://") || t.startsWith("https://") -> t
+        t.contains('.') && !t.contains(' ') -> "https://$t"
+        else -> "https://duckduckgo.com/?q=" + Uri.encode(t)
+    }
+}
+
+fun openExternal(context: Context, url: String) {
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+}
+
+@Composable
+fun ImageThumb(path: String, modifier: Modifier = Modifier) {
+    val bitmap by produceState<ImageBitmap?>(null, path) {
+        value = withContext(Dispatchers.IO) { Images.decodeFile(path, 720)?.asImageBitmap() }
+    }
+    bitmap?.let {
+        Image(bitmap = it, contentDescription = "Screenshot", modifier = modifier, contentScale = ContentScale.Crop)
+    }
+}
+
+/** Full-screen, scrollable view of a screenshot. Tap anywhere to close. */
+@Composable
+fun ImageViewer(path: String, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val bitmap by produceState<ImageBitmap?>(null, path) {
+            value = withContext(Dispatchers.IO) { Images.decodeFile(path, 3000)?.asImageBitmap() }
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable(onClick = onDismiss)
+        ) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                bitmap?.let {
+                    Image(
+                        bitmap = it,
+                        contentDescription = "Screenshot",
+                        modifier = Modifier.fillMaxWidth(),
+                        contentScale = ContentScale.FillWidth,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ItemCard(item: Item, onOpenLink: (String) -> Unit, onOpenImage: (String) -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Row(Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
+            Checkbox(checked = item.done, onCheckedChange = { Store.setItemDone(item.id, it) })
+            Column(
+                Modifier.weight(1f).padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (item.description.isNotBlank()) {
+                    Text(item.description, style = MaterialTheme.typography.titleSmall)
+                }
+                if (item.content.isNotBlank() && item.content.trim() != item.url) {
+                    Text(
+                        item.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                item.url?.let { url ->
+                    Text(
+                        url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { onOpenLink(url) },
+                    )
+                }
+                item.imagePath?.let { path ->
+                    ImageThumb(
+                        path,
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onOpenImage(path) },
+                    )
+                }
+                Text(
+                    formatDate(item.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    val other = if (item.mode == Mode.DOOM) Mode.ACTION else Mode.DOOM
+                    DropdownMenuItem(
+                        text = { Text(if (other == Mode.ACTION) "Move to Action" else "Move to Doom") },
+                        onClick = {
+                            menuOpen = false
+                            Store.moveItem(item.id, other)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete") },
+                        onClick = {
+                            menuOpen = false
+                            Store.deleteItem(item.id)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AddItemDialog(mode: Mode, onDismiss: () -> Unit) {
+    var description by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (mode == Mode.DOOM) "Save for doom time" else "New action item") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("What is it?") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = { link = it },
+                    label = { Text("Link (optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = description.isNotBlank() || link.isNotBlank(),
+                onClick = {
+                    val url = link.trim().takeIf { it.isNotEmpty() }?.let { normalizeLink(it) }
+                    Store.addItem(mode, description.trim(), "", url, null)
+                    onDismiss()
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

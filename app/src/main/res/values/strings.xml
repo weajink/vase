@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Vase</string>
+    <string name="tile_label">Vase note</string>
+    <string name="quick_note">Quick note</string>
+</resources>
