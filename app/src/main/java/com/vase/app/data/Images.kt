@@ -4,10 +4,21 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import java.io.File
 import java.util.UUID
 
 object Images {
+
+    /** Decoded thumbnails, so scrolling a list doesn't decode the same screenshot again. */
+    private val thumbs = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
+
+    fun cachedThumb(path: String): Bitmap? = thumbs.get(path)
+
+    fun thumb(path: String, maxDim: Int): Bitmap? =
+        thumbs.get(path) ?: decodeFile(path, maxDim)?.also { thumbs.put(path, it) }
 
     fun decodeFile(path: String, maxDim: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

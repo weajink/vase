@@ -52,15 +52,12 @@ import com.vase.app.data.Mode
 import com.vase.app.data.Plan
 import com.vase.app.data.Store
 import com.vase.app.data.Timers
+import java.time.LocalDate
 
 @Composable
 fun ActionScreen() {
-    val now = rememberNow()
-    val t = maxOf(now, Timers.lastChange)
-    val todayMs = Timers.action.todayMs(t)
-    val running = Timers.action.isRunning(t)
-    val streak = Timers.action.streak(t)
     val data by Store.data.collectAsState()
+    val actionItems = remember(data.items) { data.items.filter { it.mode == Mode.ACTION } }
     val context = LocalContext.current
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -70,14 +67,14 @@ fun ActionScreen() {
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            TimerCard(todayMs, running, streak)
+            TimerCard()
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Items") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Plans") })
             }
             if (tab == 0) {
                 ActionItems(
-                    entries = data.items.filter { it.mode == Mode.ACTION },
+                    entries = actionItems,
                     modifier = Modifier.weight(1f),
                     onOpenLink = { openExternal(context, it) },
                     onOpenImage = { openImage = it },
@@ -100,8 +97,16 @@ fun ActionScreen() {
 }
 
 @Composable
-private fun TimerCard(todayMs: Long, running: Boolean, streak: Int) {
+private fun TimerCard() {
+    // The only part of this screen that changes every second.
+    val now by rememberNowState()
+    val t = maxOf(now, Timers.lastChange)
+    val todayMs = Timers.action.todayMs(t)
+    val running = Timers.action.isRunning(t)
     val goal = ActionTimer.GOAL_MS
+    val goalReached = todayMs >= goal
+    // The streak reads the whole history, so only recompute it when something can change it.
+    val streak = remember(goalReached, Timers.lastChange, LocalDate.now()) { Timers.action.streak(t) }
     ElevatedCard(Modifier.fillMaxWidth().padding(16.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Action hour", style = MaterialTheme.typography.titleMedium)
@@ -123,7 +128,7 @@ private fun TimerCard(todayMs: Long, running: Boolean, streak: Int) {
                 Spacer(Modifier.weight(1f))
                 if (streak > 0) Text("🔥 $streak-day streak", style = MaterialTheme.typography.labelLarge)
             }
-            if (todayMs >= goal) {
+            if (goalReached) {
                 Text("Goal reached for today. Anything more is a bonus.", style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -138,8 +143,8 @@ private fun ActionItems(
     onOpenImage: (String) -> Unit,
 ) {
     // Note: the list parameter is not called "items" so it can't shadow LazyListScope.items().
-    val open = entries.filter { !it.done }
-    val done = entries.filter { it.done }
+    val open = remember(entries) { entries.filter { !it.done } }
+    val done = remember(entries) { entries.filter { it.done } }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
         if (entries.isEmpty()) {
             item {
