@@ -19,6 +19,15 @@ An Android app with two modes:
 
 Items can be moved between Doom and Action from their ⋮ menu, e.g. an event announcement you found while doom-reading.
 
+## Reminders and "before doom" tasks
+
+- When adding an Action item (the + button), you can tick **Must be done before doom time** and pick a **reminder** time.
+  Existing Action items get the same options from their ⋮ menu.
+- At the reminder time you get a notification (Android 13+ asks for notification permission the first time).
+- While any "before doom" task is unchecked, the Doom tab shows it under **Clear these first**, and the start button stays locked.
+- Reminders survive reboots. If Android doesn't allow exact alarms, a reminder may arrive a few minutes late.
+  For exact timing: Settings → Apps → Vase → Alarms & reminders → allow.
+
 ## Building
 
 ### Option A: Android Studio

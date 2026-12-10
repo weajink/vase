@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -72,12 +74,13 @@ fun DoomScreen() {
     val state = Timers.doom.state(t)
     val data by Store.data.collectAsState()
     val queued = data.items.filter { it.mode == Mode.DOOM && !it.done }
+    val blockers = data.items.filter { it.mode == Mode.ACTION && it.gatesDoom && !it.done }
     var showAdd by remember { mutableStateOf(false) }
 
     when (state) {
         is DoomTimer.State.Running -> DoomSession(state.remainingMs, queued)
-        DoomTimer.State.Ready -> DoomGate(queued, locked = false, now = t, onAdd = { showAdd = true })
-        DoomTimer.State.Locked -> DoomGate(queued, locked = true, now = t, onAdd = { showAdd = true })
+        DoomTimer.State.Ready -> DoomGate(queued, blockers, locked = false, now = t, onAdd = { showAdd = true })
+        DoomTimer.State.Locked -> DoomGate(queued, blockers, locked = true, now = t, onAdd = { showAdd = true })
     }
 
     if (showAdd) AddItemDialog(Mode.DOOM) { showAdd = false }
@@ -88,7 +91,7 @@ fun DoomScreen() {
  * description only, so the content itself waits for doom time.
  */
 @Composable
-private fun DoomGate(queued: List<Item>, locked: Boolean, now: Long, onAdd: () -> Unit) {
+private fun DoomGate(queued: List<Item>, blockers: List<Item>, locked: Boolean, now: Long, onAdd: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -111,8 +114,37 @@ private fun DoomGate(queued: List<Item>, locked: Boolean, now: Long, onAdd: () -
                             "One hour a day to read about AI risk. Once started, the hour keeps running. " +
                                 "When it ends, or when you stop it, Doom mode locks until midnight.",
                         )
-                        Button(onClick = { Timers.startDoom() }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Start today's doom hour")
+                        if (blockers.isNotEmpty()) {
+                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(
+                                        "🔒 Clear these first",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                                    )
+                                    blockers.forEach { task ->
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Checkbox(
+                                                checked = false,
+                                                onCheckedChange = { Store.setItemDone(task.id, true) },
+                                            )
+                                            Text(
+                                                task.label(),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = { Timers.startDoom() },
+                            enabled = blockers.isEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (blockers.isEmpty()) "Start today's doom hour" else "Locked until your tasks are done")
                         }
                     }
                     Spacer(Modifier.height(8.dp))

@@ -21,7 +21,10 @@ object Store {
     private val _data = MutableStateFlow(AppData())
     val data: StateFlow<AppData> = _data.asStateFlow()
 
+    private lateinit var appContext: Context
+
     fun init(context: Context) {
+        appContext = context.applicationContext
         file = File(context.filesDir, "vase.json")
         imagesDir = File(context.filesDir, "images").apply { mkdirs() }
         _data.value = runCatching {
@@ -46,21 +49,47 @@ object Store {
 
     private fun newId(): String = UUID.randomUUID().toString()
 
-    fun addItem(mode: Mode, description: String, content: String, url: String?, imagePath: String?) = update {
-        val item = Item(newId(), mode, description, content, url, imagePath, System.currentTimeMillis())
-        it.copy(items = listOf(item) + it.items)
+    fun item(id: String): Item? = _data.value.items.find { it.id == id }
+
+    fun addItem(
+        mode: Mode,
+        description: String,
+        content: String,
+        url: String?,
+        imagePath: String?,
+        dueAt: Long? = null,
+        gatesDoom: Boolean = false,
+    ) {
+        val item = Item(
+            newId(), mode, description, content, url, imagePath, System.currentTimeMillis(),
+            dueAt = dueAt, gatesDoom = gatesDoom,
+        )
+        update { it.copy(items = listOf(item) + it.items) }
+        Reminders.schedule(appContext, item)
     }
 
-    fun setItemDone(id: String, done: Boolean) = update { d ->
-        d.copy(items = d.items.map { if (it.id == id) it.copy(done = done) else it })
+    private fun updateItem(id: String, transform: (Item) -> Item) = update { d ->
+        d.copy(items = d.items.map { if (it.id == id) transform(it) else it })
     }
 
-    fun moveItem(id: String, mode: Mode) = update { d ->
-        d.copy(items = d.items.map { if (it.id == id) it.copy(mode = mode, done = false) else it })
+    fun setItemDone(id: String, done: Boolean) {
+        updateItem(id) { it.copy(done = done) }
+        if (done) Reminders.cancel(appContext, id) else item(id)?.let { Reminders.schedule(appContext, it) }
     }
+
+    fun moveItem(id: String, mode: Mode) = updateItem(id) { it.copy(mode = mode, done = false) }
+
+    fun setReminder(id: String, dueAt: Long?) {
+        updateItem(id) { it.copy(dueAt = dueAt) }
+        Reminders.cancel(appContext, id)
+        item(id)?.let { Reminders.schedule(appContext, it) }
+    }
+
+    fun setGatesDoom(id: String, gates: Boolean) = updateItem(id) { it.copy(gatesDoom = gates) }
 
     fun deleteItem(id: String) {
-        _data.value.items.find { it.id == id }?.imagePath?.let { runCatching { File(it).delete() } }
+        Reminders.cancel(appContext, id)
+        item(id)?.imagePath?.let { runCatching { File(it).delete() } }
         update { d -> d.copy(items = d.items.filterNot { it.id == id }) }
     }
 

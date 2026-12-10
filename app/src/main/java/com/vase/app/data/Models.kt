@@ -15,7 +15,19 @@ data class Item(
     val imagePath: String?,
     val createdAt: Long,
     val done: Boolean = false,
+    /** When to send a reminder notification (epoch millis), or null for none. */
+    val dueAt: Long? = null,
+    /** If true (Action items), Doom mode can't be started until this is ticked off. */
+    val gatesDoom: Boolean = false,
 ) {
+    fun label(): String = description.ifBlank {
+        when {
+            imagePath != null -> "Screenshot"
+            url != null -> "Link"
+            else -> "Note"
+        }
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("mode", mode.name)
@@ -25,6 +37,8 @@ data class Item(
         if (imagePath != null) put("imagePath", imagePath)
         put("createdAt", createdAt)
         put("done", done)
+        if (dueAt != null) put("dueAt", dueAt)
+        put("gatesDoom", gatesDoom)
     }
 
     companion object {
@@ -37,6 +51,8 @@ data class Item(
             imagePath = o.optString("imagePath").takeIf { it.isNotEmpty() },
             createdAt = o.optLong("createdAt"),
             done = o.optBoolean("done"),
+            dueAt = if (o.has("dueAt")) o.optLong("dueAt") else null,
+            gatesDoom = o.optBoolean("gatesDoom"),
         )
     }
 }
