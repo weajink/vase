@@ -38,17 +38,21 @@ Items can be edited (description, note, link) or moved between Doom and Action f
    much slower. Install `app/build/outputs/apk/release/app-release.apk`.
 
 ### Option B: GitHub Actions (no Android Studio needed)
-1. Push this folder to a GitHub repository (private is fine).
-2. The **Build APK** workflow runs automatically. Open the run in the Actions tab and download
-   the `vase-apk` artifact.
-3. Unzip it, copy `app-release.apk` to your phone and open it. Allow "install unknown apps" when asked.
+1. One-time setup: the APK must always be signed with the same key, or Android won't install it as an
+   update over the app you already have. Encode the keystore with `base64 -w0 path/to/keystore` and save
+   the output as a repository secret named `VASE_KEYSTORE_BASE64`
+   (Settings → Secrets and variables → Actions → New repository secret).
+   Optional secrets for a non-debug key: `VASE_KEYSTORE_PASSWORD`, `VASE_KEY_ALIAS`, `VASE_KEY_PASSWORD`
+   (pass them to the build step as env variables); without them the debug-key defaults are used.
+2. Every push runs the **Build APK** workflow. Open the run in the Actions tab and download
+   the `vase-apk` artifact (or run it by hand: Actions → Build APK → Run workflow).
+3. Unzip it, open `app-release.apk` on your phone and install it over the old version: your items stay.
+   Allow "install unknown apps" the first time.
 
 ### Option C: command line
 With the Android SDK installed and `ANDROID_HOME` set: `./gradlew assembleRelease`.
-The release APK is signed with your local debug key, so it installs directly. Android only installs
-an update over an existing copy when both are signed with the same key; GitHub Actions makes a new
-debug key on every run, so an APK from there can't update one built elsewhere (uninstall first,
-which deletes saved items).
+Set `VASE_KEYSTORE` to the keystore path to sign with the same key as GitHub Actions; without it the
+local debug key is used. Android only installs an update when both versions are signed with the same key.
 
 ## Notes and limits
 

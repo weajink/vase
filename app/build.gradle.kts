@@ -18,11 +18,25 @@ android {
         versionName = "1.0"
     }
 
+    // One fixed key for every build, so a new APK installs over the old one and keeps your data.
+    // GitHub Actions restores it from the VASE_KEYSTORE_BASE64 secret into VASE_KEYSTORE;
+    // locally, without that variable, the usual debug key is used (the same key, if you set it up that way).
+    val ciKeystore = System.getenv("VASE_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (ciKeystore != null) {
+            create("vase") {
+                storeFile = ciKeystore
+                storePassword = System.getenv("VASE_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("VASE_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("VASE_KEY_PASSWORD") ?: "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             // Release builds are much faster than debug ones (R8 + compiled Compose).
-            // Signed with the debug key so the APK can be installed directly, like before.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("vase") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

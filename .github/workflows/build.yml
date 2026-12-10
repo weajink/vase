@@ -17,6 +17,19 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Every APK must be signed with the same key, or Android refuses to update the
+      # installed app. The key lives in the repository secret VASE_KEYSTORE_BASE64.
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.VASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret VASE_KEYSTORE_BASE64 is missing. Without it the APK can't update the installed app. See README."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/vase.keystore"
+          echo "VASE_KEYSTORE=$RUNNER_TEMP/vase.keystore" >> "$GITHUB_ENV"
+
       - name: Build release APK
         run: |
           chmod +x gradlew
