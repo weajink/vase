@@ -17,24 +17,29 @@ An Android app with two modes:
 - **Quick Settings tile**: pull down Quick Settings, tap the edit (pencil) button, and drag **Vase note** into your tiles.
 - **App shortcut**: long-press the Vase icon → **Quick note**.
 
-Items can be moved between Doom and Action from their ⋮ menu, e.g. an event announcement you found while doom-reading.
+Items can be edited (description, note, link) or moved between Doom and Action from their ⋮ menu, e.g. an event announcement you found while doom-reading.
 
 ## Building
 
 ### Option A: Android Studio
 1. Open this folder in Android Studio (File → Open).
 2. Let it sync. If it offers to upgrade the Android Gradle Plugin or Kotlin, accepting is fine.
-3. Plug in your phone with USB debugging enabled and press Run. Or use Build → Build APK(s)
-   and install `app/build/outputs/apk/debug/app-debug.apk`.
+3. Plug in your phone with USB debugging enabled and press Run. For everyday use, build the
+   **release** variant (Build → Select Build Variant → release): debug builds of Compose apps are
+   much slower. Install `app/build/outputs/apk/release/app-release.apk`.
 
 ### Option B: GitHub Actions (no Android Studio needed)
 1. Push this folder to a GitHub repository (private is fine).
 2. The **Build APK** workflow runs automatically. Open the run in the Actions tab and download
-   the `vase-debug-apk` artifact.
-3. Unzip it, copy `app-debug.apk` to your phone and open it. Allow "install unknown apps" when asked.
+   the `vase-apk` artifact.
+3. Unzip it, copy `app-release.apk` to your phone and open it. Allow "install unknown apps" when asked.
 
 ### Option C: command line
-With the Android SDK installed and `ANDROID_HOME` set: `./gradlew assembleDebug`.
+With the Android SDK installed and `ANDROID_HOME` set: `./gradlew assembleRelease`.
+The release APK is signed with your local debug key, so it installs directly. Android only installs
+an update over an existing copy when both are signed with the same key; GitHub Actions makes a new
+debug key on every run, so an APK from there can't update one built elsewhere (uninstall first,
+which deletes saved items).
 
 ## Notes and limits
 

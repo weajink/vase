@@ -38,6 +38,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -79,16 +80,18 @@ fun VaseTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
-/** Current time, refreshed every second while on screen. */
+/**
+ * Current time, refreshed every second while on screen. Returned as State so that only
+ * the composables that actually read it (a timer label, say) recompose every second,
+ * not the whole screen with its lists.
+ */
 @Composable
-fun rememberNow(): Long {
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(1000)
-            value = System.currentTimeMillis()
-        }
+fun rememberNowState(): State<Long> = produceState(System.currentTimeMillis()) {
+    while (true) {
+        // Tick right after each full second so countdowns don't skip or stall.
+        delay(1000 - System.currentTimeMillis() % 1000)
+        value = System.currentTimeMillis()
     }
-    return now
 }
 
 fun formatDuration(ms: Long): String {
@@ -129,8 +132,8 @@ fun openExternal(context: Context, url: String) {
 
 @Composable
 fun ImageThumb(path: String, modifier: Modifier = Modifier) {
-    val bitmap by produceState<ImageBitmap?>(null, path) {
-        value = withContext(Dispatchers.IO) { Images.decodeFile(path, 720)?.asImageBitmap() }
+    val bitmap by produceState(Images.cachedThumb(path)?.asImageBitmap(), path) {
+        if (value == null) value = withContext(Dispatchers.IO) { Images.thumb(path, 720)?.asImageBitmap() }
     }
     bitmap?.let {
         Image(bitmap = it, contentDescription = "Screenshot", modifier = modifier, contentScale = ContentScale.Crop)
@@ -167,6 +170,7 @@ fun ImageViewer(path: String, onDismiss: () -> Unit) {
 @Composable
 fun ItemCard(item: Item, onOpenLink: (String) -> Unit, onOpenImage: (String) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Row(Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
             Checkbox(checked = item.done, onCheckedChange = { Store.setItemDone(item.id, it) })
@@ -216,6 +220,13 @@ fun ItemCard(item: Item, onOpenLink: (String) -> Unit, onOpenImage: (String) -> 
                     Icon(Icons.Default.MoreVert, contentDescription = "More")
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Edit") },
+                        onClick = {
+                            menuOpen = false
+                            editing = true
+                        },
+                    )
                     val other = if (item.mode == Mode.DOOM) Mode.ACTION else Mode.DOOM
                     DropdownMenuItem(
                         text = { Text(if (other == Mode.ACTION) "Move to Action" else "Move to Doom") },
@@ -235,6 +246,62 @@ fun ItemCard(item: Item, onOpenLink: (String) -> Unit, onOpenImage: (String) -> 
             }
         }
     }
+
+    if (editing) EditItemDialog(item) { editing = false }
+}
+
+/** Edit an item's description, note text and link. Screenshots stay attached as they are. */
+@Composable
+fun EditItemDialog(item: Item, onDismiss: () -> Unit) {
+    var description by remember { mutableStateOf(item.description) }
+    // Shared links often arrive as the whole note text; don't show the URL twice.
+    var content by remember { mutableStateOf(if (item.content.trim() == item.url) "" else item.content) }
+    var link by remember { mutableStateOf(item.url.orEmpty()) }
+    val hasSomething = description.isNotBlank() || content.isNotBlank() || link.isNotBlank() || item.imagePath != null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit item") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    label = { Text("Note") },
+                    minLines = 2,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = { link = it },
+                    label = { Text("Link") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = hasSomething,
+                onClick = {
+                    val url = link.trim().takeIf { it.isNotEmpty() }?.let { normalizeLink(it) }
+                    Store.editItem(item.id, description.trim(), content.trim(), url)
+                    onDismiss()
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

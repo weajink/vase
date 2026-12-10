@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * All items and plans, kept in one small JSON file in the app's private storage.
@@ -29,12 +31,21 @@ object Store {
         }.getOrElse { AppData() }
     }
 
+    /** Disk writes happen off the main thread; only the newest snapshot is written. */
+    private val writer = Executors.newSingleThreadExecutor()
+    private val pending = AtomicReference<AppData?>(null)
+
     @Synchronized
     private fun update(transform: (AppData) -> AppData) {
         val next = transform(_data.value)
         _data.value = next
+        if (pending.getAndSet(next) == null) writer.execute { flush() }
+    }
+
+    private fun flush() {
+        val snapshot = pending.getAndSet(null) ?: return
         runCatching {
-            val json = next.toJson().toString()
+            val json = snapshot.toJson().toString()
             val tmp = File(file.parentFile, "vase.json.tmp")
             tmp.writeText(json)
             if (!tmp.renameTo(file)) {
@@ -53,6 +64,14 @@ object Store {
 
     fun setItemDone(id: String, done: Boolean) = update { d ->
         d.copy(items = d.items.map { if (it.id == id) it.copy(done = done) else it })
+    }
+
+    fun editItem(id: String, description: String, content: String, url: String?) = update { d ->
+        d.copy(
+            items = d.items.map {
+                if (it.id == id) it.copy(description = description, content = content, url = url) else it
+            },
+        )
     }
 
     fun moveItem(id: String, mode: Mode) = update { d ->

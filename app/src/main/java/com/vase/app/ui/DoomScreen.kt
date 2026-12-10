@@ -2,6 +2,8 @@ package com.vase.app.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -28,25 +30,30 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -65,19 +72,32 @@ private val QUICK_LINKS = listOf(
     "METR" to "https://metr.org",
 )
 
+private enum class Phase { READY, RUNNING, LOCKED }
+
+private fun DoomTimer.State.phase(): Phase = when (this) {
+    DoomTimer.State.Ready -> Phase.READY
+    is DoomTimer.State.Running -> Phase.RUNNING
+    DoomTimer.State.Locked -> Phase.LOCKED
+}
+
 @Composable
 fun DoomScreen() {
-    val now = rememberNow()
-    val t = maxOf(now, Timers.lastChange)
-    val state = Timers.doom.state(t)
+    val nowState = rememberNowState()
+    fun currentState() = Timers.doom.state(maxOf(nowState.value, Timers.lastChange))
+
+    // Only switches when the phase changes, not on every tick of the clock.
+    val phase by remember { derivedStateOf { currentState().phase() } }
     val data by Store.data.collectAsState()
-    val queued = data.items.filter { it.mode == Mode.DOOM && !it.done }
+    val queued = remember(data.items) { data.items.filter { it.mode == Mode.DOOM && !it.done } }
     var showAdd by remember { mutableStateOf(false) }
 
-    when (state) {
-        is DoomTimer.State.Running -> DoomSession(state.remainingMs, queued)
-        DoomTimer.State.Ready -> DoomGate(queued, locked = false, now = t, onAdd = { showAdd = true })
-        DoomTimer.State.Locked -> DoomGate(queued, locked = true, now = t, onAdd = { showAdd = true })
+    when (phase) {
+        Phase.RUNNING -> DoomSession(
+            remainingMs = { (currentState() as? DoomTimer.State.Running)?.remainingMs ?: 0L },
+            queued = queued,
+        )
+        Phase.READY -> DoomGate(queued, locked = false, nowState = nowState, onAdd = { showAdd = true })
+        Phase.LOCKED -> DoomGate(queued, locked = true, nowState = nowState, onAdd = { showAdd = true })
     }
 
     if (showAdd) AddItemDialog(Mode.DOOM) { showAdd = false }
@@ -88,7 +108,7 @@ fun DoomScreen() {
  * description only, so the content itself waits for doom time.
  */
 @Composable
-private fun DoomGate(queued: List<Item>, locked: Boolean, now: Long, onAdd: () -> Unit) {
+private fun DoomGate(queued: List<Item>, locked: Boolean, nowState: State<Long>, onAdd: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -99,13 +119,8 @@ private fun DoomGate(queued: List<Item>, locked: Boolean, now: Long, onAdd: () -
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Doom mode", style = MaterialTheme.typography.headlineMedium)
                     if (locked) {
-                        val midnight = LocalDate.now().plusDays(1)
-                            .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                         Text("Done for today.", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "Doom mode unlocks at midnight, in ${formatDuration(midnight - now)}. " +
-                                "Anything you stumble upon until then, save it here and it will wait for you.",
-                        )
+                        UnlockCountdown(nowState)
                     } else {
                         Text(
                             "One hour a day to read about AI risk. Once started, the hour keeps running. " +
@@ -141,58 +156,97 @@ private fun DoomGate(queued: List<Item>, locked: Boolean, now: Long, onAdd: () -
 }
 
 @Composable
-private fun DoomSession(remainingMs: Long, queued: List<Item>) {
+private fun UnlockCountdown(nowState: State<Long>) {
+    val now by nowState
+    val midnight = LocalDate.now().plusDays(1)
+        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    Text(
+        "Doom mode unlocks at midnight, in ${formatDuration(midnight - now)}. " +
+            "Anything you stumble upon until then, save it here and it will wait for you.",
+    )
+}
+
+@Composable
+private fun DoomSession(remainingMs: () -> Long, queued: List<Item>) {
     val context = LocalContext.current
+    val pageBackground = MaterialTheme.colorScheme.surface.toArgb()
     val address = remember { mutableStateOf("") }
     val canGoBack = remember { mutableStateOf(false) }
-    val webView = remember { createDoomWebView(context, address, canGoBack) }
-    DisposableEffect(webView) {
-        onDispose {
-            webView.stopLoading()
-            webView.destroy()
-        }
-    }
+    val loadProgress = remember { mutableIntStateOf(100) }
 
+    // The WebView is only created when the first page is opened, so starting the hour is instant
+    // and there is never an empty, unpainted WebView on screen.
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    var showHome by remember { mutableStateOf(true) }
     var showSaved by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
     var openImage by remember { mutableStateOf<String?>(null) }
 
+    fun open(url: String) {
+        val view = webView ?: createDoomWebView(context, pageBackground, address, canGoBack, loadProgress)
+            .also { webView = it }
+        address.value = url
+        loadProgress.intValue = 0
+        view.loadUrl(url)
+        showHome = false
+        showSaved = false
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webView?.apply {
+                stopLoading()
+                destroy()
+            }
+        }
+    }
+
     BackHandler(enabled = showSaved) { showSaved = false }
-    BackHandler(enabled = !showSaved && canGoBack.value) { webView.goBack() }
+    BackHandler(enabled = !showSaved && !showHome && webView != null) {
+        if (canGoBack.value) webView?.goBack() else showHome = true
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "${formatDuration(remainingMs)} left",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
+            TimeLeft(remainingMs, Modifier.weight(1f))
+            if (!showHome || showSaved) {
+                TextButton(onClick = {
+                    showHome = true
+                    showSaved = false
+                }) { Text("Home") }
+            }
             TextButton(onClick = { showSaved = !showSaved }) {
-                Text(if (showSaved) "Browser" else "Saved (${queued.size})")
+                Text(if (showSaved) "Back" else "Saved (${queued.size})")
             }
             TextButton(onClick = { confirmStop = true }) { Text("Stop") }
         }
         LinearProgressIndicator(
-            progress = { (remainingMs.toFloat() / DoomTimer.SESSION_MS).coerceIn(0f, 1f) },
+            progress = { (remainingMs().toFloat() / DoomTimer.SESSION_MS).coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth(),
         )
         if (!showSaved) {
-            AddressBar(current = address.value, onGo = { webView.loadUrl(toBrowserUrl(it)) })
+            AddressBar(
+                current = if (showHome) "" else address.value,
+                showQuickLinks = !showHome,
+                onGo = { open(toBrowserUrl(it)) },
+            )
+        }
+        if (!showHome && !showSaved && loadProgress.intValue < 100) {
+            LinearProgressIndicator(
+                progress = { loadProgress.intValue / 100f },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
-            if (!showSaved && address.value.isEmpty()) {
+            // Once created, the WebView stays in place (covered by Home or Saved when they are open)
+            // so the page and its history survive switching back and forth.
+            webView?.let { view -> AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) }
+            if (showHome && !showSaved) {
                 Surface(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            "Type an address above, or pick a quick link.",
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    StartPage(queued, onOpen = { open(it) }, onOpenImage = { openImage = it })
                 }
             }
             if (showSaved) {
@@ -202,14 +256,7 @@ private fun DoomSession(remainingMs: Long, queued: List<Item>) {
                             item { Text("Nothing saved yet.", Modifier.padding(20.dp)) }
                         }
                         items(queued, key = { it.id }) { item ->
-                            ItemCard(
-                                item,
-                                onOpenLink = { url ->
-                                    webView.loadUrl(url)
-                                    showSaved = false
-                                },
-                                onOpenImage = { openImage = it },
-                            )
+                            ItemCard(item, onOpenLink = { open(it) }, onOpenImage = { openImage = it })
                         }
                     }
                 }
@@ -235,8 +282,55 @@ private fun DoomSession(remainingMs: Long, queued: List<Item>) {
     openImage?.let { path -> ImageViewer(path) { openImage = null } }
 }
 
+/** The only part of the session screen that redraws every second. */
 @Composable
-private fun AddressBar(current: String, onGo: (String) -> Unit) {
+private fun TimeLeft(remainingMs: () -> Long, modifier: Modifier) {
+    Text(
+        "${formatDuration(remainingMs())} left",
+        style = MaterialTheme.typography.titleMedium,
+        modifier = modifier,
+    )
+}
+
+/** What the doom browser shows before any page is open: quick links, then everything saved. */
+@Composable
+private fun StartPage(queued: List<Item>, onOpen: (String) -> Unit, onOpenImage: (String) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)) {
+        item {
+            Text(
+                "Quick links",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+        }
+        items(QUICK_LINKS, key = { it.second }) { (label, url) ->
+            OutlinedCard(
+                onClick = { onOpen(url) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text(label, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        url.removePrefix("https://"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        item {
+            Text(
+                if (queued.isEmpty()) "Nothing saved for doom time." else "Saved for doom time (${queued.size})",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp),
+            )
+        }
+        items(queued, key = { it.id }) { item -> ItemCard(item, onOpenLink = onOpen, onOpenImage = onOpenImage) }
+    }
+}
+
+@Composable
+private fun AddressBar(current: String, showQuickLinks: Boolean, onGo: (String) -> Unit) {
     var text by remember(current) { mutableStateOf(current) }
     val focusManager = LocalFocusManager.current
     Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp)) {
@@ -254,7 +348,7 @@ private fun AddressBar(current: String, onGo: (String) -> Unit) {
             }),
             modifier = Modifier.fillMaxWidth(),
         )
-        Row {
+        if (showQuickLinks) Row {
             QUICK_LINKS.forEach { (label, url) ->
                 TextButton(onClick = {
                     onGo(url)
@@ -268,16 +362,30 @@ private fun AddressBar(current: String, onGo: (String) -> Unit) {
 @SuppressLint("SetJavaScriptEnabled")
 private fun createDoomWebView(
     context: Context,
+    backgroundColor: Int,
     address: MutableState<String>,
     canGoBack: MutableState<Boolean>,
+    loadProgress: MutableIntState,
 ): WebView = WebView(context).apply {
+    // Matches the app background instead of flashing black or white before the first paint.
+    setBackgroundColor(backgroundColor)
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
+    webChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            loadProgress.intValue = newProgress
+        }
+    }
     webViewClient = object : WebViewClient() {
         // Keep http(s) pages inside the doom browser; block app/intent links.
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val scheme = request.url.scheme ?: return true
             return scheme != "http" && scheme != "https"
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            super.onPageStarted(view, url, favicon)
+            if (url != null) address.value = url
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
